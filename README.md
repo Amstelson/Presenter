@@ -2,7 +2,7 @@
 
 A promo slideshow for the cinema screen that staff control from a phone or PC.
 
-- Each Pi drives one screen, set up once as **DCI Flat** (1.85:1) or **DCI Scope** (2.39:1).
+- Each Pi drives one hall's screen, set up once as **DCI Flat** (1.85:1) or **DCI Scope** (2.39:1). One web page can control the Pis of several halls, with a tab per hall.
 - Slides are kept in folders, for example `~/slides/flat/Coming soon/`.
 - **mpv** plays the slideshow fullscreen, in a loop, framed to the format: every slide that is switched on, from every folder that is switched on.
 - A small **Flask** web app (`app.py`) controls mpv through its IPC socket and serves the control page at **`http://<pi-ip>:8888`**.
@@ -148,19 +148,39 @@ They work the same way in the normal slideshow (next and previous slide), but no
 
 Reading the clicker needs the Pi user in the `input` group. Raspberry Pi OS sets this up for the first user, and `install.sh` adds it as well (it takes effect after a reboot).
 
+## Several halls on one page
+
+Each hall has its own Pi, with its own slides, slideshow, presentations and clicker. One web page controls them all: it has a tab per hall, for example **Veľká sála** and **Malá sála**, each marked Flat or Scope. Open the page of any of the Pis; what you do in another hall's tab, that Pi passes on to the other hall's Pi.
+
+Two settings in `~/.config/presenter.env` on each Pi:
+
+```sh
+# this Pi's hall (the installer asks for it), and every hall with its Pi's address
+PRESENTER_NAME=Veľká sála
+PRESENTER_HALLS=Veľká sála=http://velka-sala.local:8888, Malá sála=http://mala-sala.local:8888
+```
+
+(Comments must be on their own line in this file, never after a setting.)
+
+- `PRESENTER_HALLS` lists every hall with its Pi's address, in the order of the tabs. Put the **same line on every Pi**; each Pi finds its own hall in it by `PRESENTER_NAME`.
+- The addresses can be the Pis' names on the network (`<hostname>.local`, set a clear hostname with `sudo raspi-config nonint do_hostname velka-sala` and reboot) or fixed IP addresses (see "Finding the Pi's address").
+- After changing these, run `systemctl --user restart presenter-web` on that Pi.
+- If one hall's Pi is off, its tab says it is not reachable; the other halls work as usual.
+- With a password set, use the same one on all Pis.
+- Without `PRESENTER_HALLS` the page has just this Pi's hall, without tabs.
+
 ## Flat and Scope screens
 
-Every slide exists twice, once per format: the Flat version (1998x1080, or 3996x2160 for 4K) under `~/slides/flat/` and the Scope version (2048x858, or 4096x1716 for 4K) under `~/slides/scope/`, each with its own folders.
+The slides of a Flat screen are made at 1998x1080 (or 3996x2160 for 4K), those of a Scope screen at 2048x858 (or 4096x1716 for 4K). They live under `~/slides/flat/` or `~/slides/scope/` on the hall's Pi.
 
-Each Pi is set up for the screen it drives (`PRESENTER_FORMAT=flat` or `scope`, asked by the installer). It plays **only its own format** and frames the picture to it, with black around it:
+Each Pi is set up for the screen it drives (`PRESENTER_FORMAT=flat` or `scope`, asked by the installer). It plays its format's slides and frames the picture to it, with black around it:
 
 | Format | Picture area | In a 2048x1080 (DCI 2K) output | In a 1920x1080 output |
 |---|---|---|---|
 | Flat | 1.85:1, centered | 1998x1080, 25 px black left and right | 1920x1038 |
 | Scope | 2.39:1, centered | 2048x858, 111 px black top and bottom | 1920x804 |
 
-- On the web page, the **Flat** and **Scope** tabs at the top switch between the two formats. The tab marked **on screen** is the one this Pi plays. The other format can be filled and organized too (useful to keep both sets on every Pi), but its slides are never shown on this screen.
-- Thumbnails take the shape of the format, so they show how each slide will sit on the screen.
+- Thumbnails on the web page take the shape of the hall's format, so they show how each slide will sit on the screen.
 - A slide with the wrong shape is fitted without cropping or stretching. For example, a 16:9 image in a Scope folder gets black bars at its sides.
 - To move a Pi to the other kind of screen, change `PRESENTER_FORMAT` in `~/.config/presenter.env` and run `systemctl --user restart presenter-web presenter-mpv`.
 - The Pi only frames its own picture. The projector's lens and masking stay set for that theatre as usual.
@@ -240,6 +260,8 @@ Edit `~/.config/presenter.env`, then restart both services with `systemctl --use
 | `PRESENTER_PASSWORD` | empty | web password; empty means no login |
 | `PRESENTER_USER` | `cinema` | web login name, used only when a password is set |
 | `PRESENTER_FORMAT` | `flat` | this Pi's screen: `flat` or `scope` (anything else stops the slideshow) |
+| `PRESENTER_NAME` | Flat or Scope | this Pi's hall, its tab on the web page |
+| `PRESENTER_HALLS` | not set | every hall's name and Pi address, for one page with a tab per hall (see "Several halls on one page") |
 | `PRESENTER_SLIDES` | `~/slides` (`/home/pi/slides` for user pi) | folder holding `flat/` and `scope/` |
 | `PRESENTER_HDMI_MODE` | not set | force the HDMI signal, e.g. `2048x1080@24` (see "Forcing the HDMI signal") |
 | `PRESENTER_HDMI_OUTPUT` | first HDMI output | which output `hdmi_mode.py` changes, e.g. `HDMI-A-2` |
@@ -257,7 +279,7 @@ To turn the login on (for example if guests share the network), set `PRESENTER_P
 
 ### 1. Automated tests (any Debian or Ubuntu machine, about 2 minutes)
 
-The tests start a real mpv without a screen (`--vo=null`) and drive every button through the web API. They cover the login (with and without a password), the block on commands from other websites, next/prev/pause, "only this", resume, upload (filename cleanup, wrong file types, size limit), delete, thumbnails, the exact Flat and Scope frames, keeping the two formats apart, folders (creating, switching, playing only one, deleting), switching slides off without disturbing the screen, moving slides, shuffle, seconds per slide, files copied in without the page, several slides at once (move, switch, delete), deleting a folder with its slides, presenting a folder (order, start slide, staying at the ends, leaving the slideshow untouched), the clicker (finding it, one step per press, ignored in "Only this"), everything coming back after an mpv restart, and mpv being down. The `presenter.sh` tests check what Start and Stop do, including the "Are you sure?" question and staying off after a reboot. The HDMI tests switch modes on a headless labwc (Wayland) and an Xorg dummy display (X11): trying and switching back, keeping a mode, and setting it again after a change.
+The tests start a real mpv without a screen (`--vo=null`) and drive every button through the web API. They cover the login (with and without a password), the block on commands from other websites, next/prev/pause, "only this", resume, upload (filename cleanup, wrong file types, size limit), delete, thumbnails, the exact Flat and Scope frames, keeping the two formats apart, folders (creating, switching, playing only one, deleting), switching slides off without disturbing the screen, moving slides, shuffle, seconds per slide, files copied in without the page, several slides at once (move, switch, delete), deleting a folder with its slides, presenting a folder (order, start slide, staying at the ends, leaving the slideshow untouched), the clicker (finding it, one step per press, ignored in "Only this"), several halls (the hall setting, another hall's Pi reached through this one with its login, uploads and thumbnails, errors passed back, an unreachable Pi), everything coming back after an mpv restart, and mpv being down. The `presenter.sh` tests check what Start and Stop do, including the "Are you sure?" question and staying off after a reboot. The HDMI tests switch modes on a headless labwc (Wayland) and an Xorg dummy display (X11): trying and switching back, keeping a mode, and setting it again after a change.
 
 ```sh
 sudo apt install mpv python3-flask python3-pil python3-pytest
@@ -303,6 +325,7 @@ Checklist (use the same one on the Pi):
 - [ ] The screen shows only the slides of its own format, in the right frame. Uploading to the other tab changes nothing on screen.
 - [ ] Folders: create one, upload into it, switch it off and on, Play only this folder. Move a slide between folders.
 - [ ] Select several slides: move them, turn them off and on, delete them (answer "no" once to the question). Delete a folder with slides in it.
+- [ ] Several halls: both tabs show their hall's slides, and what you do in a tab happens on that hall's screen only. Switch one Pi off: its tab says so, the other hall works.
 - [ ] Present a folder: it starts at slide 1 and waits. The clicker (or Next and Previous) moves one slide per press, and stays put at the first and last slide. End presentation brings back the slideshow as it was. Plug the clicker in while the slideshow runs: it works within a few seconds.
 - [ ] Stop Presenter, reboot: nothing starts. Start Presenter: slideshow and web page are back, and come back after the next reboot too.
 - [ ] Switching a slide off removes it from the slideshow without a flicker. Seconds per slide and Shuffle take effect at once.

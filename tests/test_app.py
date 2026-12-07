@@ -642,6 +642,91 @@ def test_no_password_is_the_default(env, monkeypatch):
         importlib.reload(app)
 
 
+def test_halls_setting(env):
+    app = env[0]
+    line = " Veľká sála = http://velka-sala.local:8888/ , Malá sála=http://mala-sala.local:8888,broken"
+    assert app.parse_halls(line, "malá sála") == [
+        {"name": "Veľká sála", "url": "http://velka-sala.local:8888", "local": False},
+        {"name": "Malá sála", "url": "http://mala-sala.local:8888", "local": True}]
+    assert app.parse_halls("", "Flat") == [{"name": "Flat", "url": "", "local": True}]
+    halls = app.parse_halls("Malá sála=http://mala-sala.local:8888", "Veľká sála")  # not in the line
+    assert [(h["name"], h["local"]) for h in halls] == [("Veľká sála", True), ("Malá sála", False)]
+
+
+@pytest.fixture(scope="module")
+def peer(env, tmp_path_factory):
+    """Another hall's Pi: a second Presenter (Scope, no player running), same login."""
+    root = tmp_path_factory.mktemp("peer")
+    (root / "slides" / "scope" / "Program").mkdir(parents=True)
+    (root / "slides" / "scope" / "Program" / "01.jpg").write_bytes(make_image(size=(2048, 858)))
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    environment = {**os.environ, "HOME": str(root), "PRESENTER_SLIDES": str(root / "slides"),
+                   "PRESENTER_FORMAT": "scope", "PRESENTER_NAME": "Malá sála",
+                   "PRESENTER_SOCKET": str(root / "no-player.sock"), "PRESENTER_PORT": str(port)}
+    proc = subprocess.Popen([sys.executable, os.path.join(REPO, "app.py")], env=environment,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(100):
+        with suppress(OSError), socket.create_connection(("127.0.0.1", port), timeout=1):
+            break
+        time.sleep(0.1)
+    url = f"http://127.0.0.1:{port}"
+    yield [{"name": "Veľká sála", "url": "", "local": True}, {"name": "Malá sála", "url": url, "local": False}], root
+    proc.terminate()
+    proc.wait()
+
+
+def test_page_has_a_tab_per_hall(env, peer, monkeypatch):
+    app, client, _, _ = env
+    monkeypatch.setattr(app, "HALLS", peer[0])
+    page = client.get("/", headers=AUTH).get_data(as_text=True)
+    assert "Veľká sála" in page and "Malá sála" in page and '"base": "/halls/1"' in page
+
+
+def test_other_hall_through_this_pi(env, peer, monkeypatch):
+    app, client, _, _ = env
+    halls, root = peer
+    monkeypatch.setattr(app, "HALLS", halls)
+    lib = client.get("/halls/1/api/library", headers=AUTH).get_json()
+    assert lib["hall"] == {"name": "Malá sála", "format": "scope", "label": "Scope", "ratio": 2048 / 858}
+    assert [f["name"] for f in lib["formats"]["scope"]] == ["Program"]
+    # changes reach the other Pi, including names that need care in addresses
+    assert post(client, "/halls/1/api/folders/scope", {"name": "Veľká noc"}).status_code == 200
+    res = client.post("/halls/1/api/upload/scope/Veľká noc", headers=POST, content_type="multipart/form-data",
+                      data={"files": (io.BytesIO(make_image(size=(2048, 858))), "02 Program.jpg")})
+    assert res.status_code == 200 and res.get_json()["saved"] == ["02_Program.jpg"]
+    assert (root / "slides" / "scope" / "Veľká noc" / "02_Program.jpg").exists()
+    res = client.get("/halls/1/thumb/scope/Veľká noc/02_Program.jpg?v=1", headers=AUTH)
+    assert res.status_code == 200 and res.mimetype == "image/jpeg" and "max-age" in res.headers["Cache-Control"]
+    # the other Pi's errors come back as they are
+    res = client.delete("/halls/1/api/folders/scope/Veľká noc", headers=POST)
+    assert res.status_code == 409 and "not empty" in res.get_json()["error"]
+    res = client.get("/halls/1/api/status", headers=AUTH)
+    assert res.status_code == 503 and "not running" in res.get_json()["error"]  # no player there
+
+
+def test_other_hall_is_still_protected(env, peer, monkeypatch):
+    app, client, _, _ = env
+    monkeypatch.setattr(app, "HALLS", peer[0])
+    assert client.get("/halls/1/api/library").status_code == 401  # this Pi's login first
+    assert client.post("/halls/1/api/player/next", headers=AUTH).status_code == 400  # not from our page
+    assert client.get("/halls/0/api/library", headers=AUTH).status_code == 404  # this Pi itself
+    assert client.get("/halls/7/api/library", headers=AUTH).status_code == 404
+    assert client.get("/halls/1/", headers=AUTH).status_code == 404  # only api/ and thumb/ go through
+
+
+def test_other_hall_not_reachable(env, monkeypatch):
+    app, client, _, _ = env
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        closed = s.getsockname()[1]  # nothing listens here once the socket is closed
+    monkeypatch.setattr(app, "HALLS", [{"name": "Veľká sála", "url": "", "local": True},
+                                       {"name": "Malá sála", "url": f"http://127.0.0.1:{closed}", "local": False}])
+    res = client.get("/halls/1/api/status", headers=AUTH)
+    assert res.status_code == 502 and "The Pi of Malá sála is not reachable" in res.get_json()["error"]
+
+
 def test_invalid_format_is_refused(env, monkeypatch):
     import app
     monkeypatch.setenv("PRESENTER_FORMAT", "imax")

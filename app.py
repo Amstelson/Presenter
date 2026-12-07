@@ -22,6 +22,9 @@ import threading
 import time
 from contextlib import suppress
 from functools import wraps
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
+from urllib.request import ProxyHandler, Request, build_opener
 
 from flask import Flask, Response, abort, jsonify, render_template, request, send_file
 from werkzeug.utils import secure_filename
@@ -51,6 +54,11 @@ FORMAT = os.environ.get("PRESENTER_FORMAT", "flat")
 if FORMAT not in FORMATS:
     raise SystemExit(f"PRESENTER_FORMAT must be one of: {', '.join(FORMATS)}")
 PLAY_DIR = os.path.join(SLIDES_DIR, FORMAT)
+# The halls on the web page, one Pi each. PRESENTER_NAME is this Pi's hall. PRESENTER_HALLS
+# lists every hall with its Pi's address, the same line on every Pi, for example:
+#   Veľká sála=http://velka-sala.local:8888, Malá sála=http://mala-sala.local:8888
+# The page shows a tab per hall and passes what is done in another hall's tab on to its Pi.
+HALL_NAME = os.environ.get("PRESENTER_NAME", "").strip() or FORMATS[FORMAT][0]
 DEFAULT_FOLDER = "General"  # images put directly into a format folder are moved here
 CONFIG_DIR = os.path.expanduser("~/.config/presenter")
 STATE_FILE = os.path.join(CONFIG_DIR, "state.json")  # what was set on the web page
@@ -64,6 +72,27 @@ thumb_slots = threading.Semaphore(2)  # limit parallel thumbnail work to save RA
 os.makedirs(CONFIG_DIR, exist_ok=True)
 for fmt in FORMATS:
     os.makedirs(os.path.join(SLIDES_DIR, fmt), exist_ok=True)
+
+
+def parse_halls(text, me):
+    """PRESENTER_HALLS as [{"name", "url", "local"}], in its order. This Pi's own hall is
+    always in it (first, if the line does not name it)."""
+    halls = []
+    for item in text.split(","):
+        name, _, url = (part.strip() for part in item.partition("="))
+        if name and url:
+            halls.append({"name": name, "url": url.rstrip("/")})
+    mine = next((h for h in halls if h["name"].casefold() == me.casefold()), None)
+    if mine is None:
+        mine = {"name": me, "url": ""}
+        halls.insert(0, mine)
+    for hall in halls:
+        hall["local"] = hall is mine
+    return halls
+
+
+HALLS = parse_halls(os.environ.get("PRESENTER_HALLS", ""), HALL_NAME)
+other_pis = build_opener(ProxyHandler({}))  # straight to the other Pis, never through a proxy
 
 
 class MpvError(Exception):
@@ -416,14 +445,37 @@ def too_large(e):
 
 @app.get("/")
 def index():
-    formats = [(n, label, ratio) for n, (label, ratio) in FORMATS.items()]
-    return render_template("index.html", max_upload_mb=MAX_UPLOAD_MB, formats=formats,
-                           on_screen=FORMAT)
+    halls = [{"name": h["name"], "base": "" if h["local"] else f"/halls/{i}"} for i, h in enumerate(HALLS)]
+    return render_template("index.html", max_upload_mb=MAX_UPLOAD_MB, halls=halls)
+
+
+PASSED_ON = ("Content-Type", "Cache-Control")  # answer headers passed back from another Pi
+
+
+@app.route("/halls/<int:i>/<path:rest>", methods=["GET", "POST", "DELETE"])
+def other_hall(i, rest):
+    """What is done in another hall's tab: passed on to that hall's Pi, its answer passed back."""
+    if not 0 <= i < len(HALLS) or HALLS[i]["local"] or not rest.startswith(("api/", "thumb/")):
+        abort(404)
+    hall = HALLS[i]
+    url = f"{hall['url']}/{quote(rest)}" + (f"?{request.query_string.decode()}" if request.query_string else "")
+    headers = {k: v for k, v in request.headers.items() if k in ("Content-Type", "X-Requested-With", "Authorization")}
+    data = request.get_data() if request.method != "GET" else None
+    try:
+        with other_pis.open(Request(url, data=data, headers=headers, method=request.method),
+                            timeout=5 if request.method == "GET" else 120) as answer:
+            return Response(answer.read(), answer.status, {k: v for k, v in answer.headers.items() if k in PASSED_ON})
+    except HTTPError as answer:  # the other Pi answered, with an error: pass it back as it is
+        return Response(answer.read(), answer.code, {k: v for k, v in answer.headers.items() if k in PASSED_ON})
+    except (URLError, OSError) as e:
+        return jsonify(error=f"The Pi of {hall['name']} is not reachable ({getattr(e, 'reason', e)})."), 502
 
 
 @app.get("/api/library")
 def library():
-    return jsonify(duration=state["duration"], shuffle=state["shuffle"], formats={
+    return jsonify(hall={"name": HALL_NAME, "format": FORMAT, "label": FORMATS[FORMAT][0],
+                         "ratio": FORMATS[FORMAT][1]},
+                   duration=state["duration"], shuffle=state["shuffle"], formats={
         fmt: [{"name": folder, "on": f"{fmt}/{folder}" not in state["folders_off"],
                "slides": [{"name": n, "mtime": t, "on": f"{fmt}/{folder}/{n}" not in state["slides_off"]}
                           for n, t in slides(fmt, folder).items()]}

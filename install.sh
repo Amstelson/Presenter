@@ -59,6 +59,12 @@ if ! grep -q '^PRESENTER_FORMAT=' "$ENV_FILE"; then
     done
     echo "PRESENTER_FORMAT=$format" >> "$ENV_FILE"
 fi
+# The hall's name is its tab on the web page (empty: the tab is called Flat or Scope).
+if ! grep -q '^PRESENTER_NAME=' "$ENV_FILE"; then
+    printf "Name of this hall, shown on the web page (e.g. Veľká sála, or Enter for none): "
+    read -r hall || hall=""
+    echo "PRESENTER_NAME=$hall" >> "$ENV_FILE"
+fi
 FORMAT=$(sed -n 's/^PRESENTER_FORMAT=//p' "$ENV_FILE" | tail -n 1)
 echo "This screen plays the $FORMAT slides from $HOME/slides/$FORMAT"
 
