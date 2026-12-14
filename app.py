@@ -18,12 +18,14 @@ import select
 import shutil
 import socket
 import struct
+import subprocess
 import threading
 import time
+import unicodedata
 from contextlib import suppress
 from functools import wraps
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
 from flask import Flask, Response, abort, jsonify, render_template, request, send_file
@@ -74,15 +76,36 @@ for fmt in FORMATS:
     os.makedirs(os.path.join(SLIDES_DIR, fmt), exist_ok=True)
 
 
-def parse_halls(text, me):
-    """PRESENTER_HALLS as [{"name", "url", "local"}], in its order. This Pi's own hall is
-    always in it (first, if the line does not name it)."""
+def plain(name):
+    """A name without case and accents, so that "Velka sala" is "Veľká sála"."""
+    return "".join(c for c in unicodedata.normalize("NFKD", name.casefold()) if not unicodedata.combining(c))
+
+
+def my_addresses():
+    """The names and IP addresses that other Pis may use for this one."""
+    host = socket.gethostname().lower()
+    found = {"localhost", "127.0.0.1", host, f"{host}.local"}
+    with suppress(OSError, subprocess.SubprocessError):
+        found.update(subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=5).stdout.split())
+    return found
+
+
+def parse_halls(text, me, addresses=(), port=PORT):
+    """PRESENTER_HALLS as [{"name", "url", "local"}], in its order. This Pi finds its own hall
+    by name (PRESENTER_NAME), or else by its own address and port in the line. If it is
+    not in the line at all, it comes first."""
     halls = []
     for item in text.split(","):
         name, _, url = (part.strip() for part in item.partition("="))
         if name and url:
             halls.append({"name": name, "url": url.rstrip("/")})
-    mine = next((h for h in halls if h["name"].casefold() == me.casefold()), None)
+
+    def at_my_address(hall):
+        url = urlsplit(hall["url"])
+        return (url.hostname or "").lower() in addresses and (url.port or 80) == port
+
+    mine = (next((h for h in halls if plain(h["name"]) == plain(me)), None)
+            or next((h for h in halls if at_my_address(h)), None))
     if mine is None:
         mine = {"name": me, "url": ""}
         halls.insert(0, mine)
@@ -91,7 +114,8 @@ def parse_halls(text, me):
     return halls
 
 
-HALLS = parse_halls(os.environ.get("PRESENTER_HALLS", ""), HALL_NAME)
+HALLS = parse_halls(os.environ.get("PRESENTER_HALLS", ""), HALL_NAME, my_addresses())
+HALL_NAME = next(h["name"] for h in HALLS if h["local"])  # as the tabs spell it
 other_pis = build_opener(ProxyHandler({}))  # straight to the other Pis, never through a proxy
 
 

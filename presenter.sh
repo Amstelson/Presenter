@@ -16,6 +16,37 @@ AUTOSTART="$HOME/.config/autostart/presenter-mpv.desktop"
 ENV_FILE="$HOME/.config/presenter.env"
 STOPPED="$HOME/.config/presenter/stopped"  # while this exists, the services do not start
 
+setting() {  # a value from ~/.config/presenter.env
+    sed -n "s/^$1=//p" "$ENV_FILE" 2>/dev/null | tail -n 1
+}
+
+setup() {
+    local format name halls f count entry hall url reach
+    format=$(setting PRESENTER_FORMAT)
+    name=$(setting PRESENTER_NAME)
+    halls=$(setting PRESENTER_HALLS)
+    echo "This Pi:    $(hostname), $(hostname -I 2>/dev/null | cut -d' ' -f1)"
+    echo "Hall name:  ${name:-(none)}"
+    echo "Screen:     ${format:-flat}"
+    for f in flat scope; do
+        count=$(find "$HOME/slides/$f" -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' \
+            -o -iname '*.webp' -o -iname '*.gif' \) 2>/dev/null | wc -l)
+        echo "Slides:     $count in slides/$f"
+    done
+    echo "Version:    $(git -C "$APP_DIR" log -1 --format='%h from %cd' --date=short 2>/dev/null)"
+    if [ -z "$halls" ]; then
+        echo "Halls:      (PRESENTER_HALLS not set: the page shows only this hall)"
+        return
+    fi
+    echo "Halls:"
+    echo "$halls" | tr ',' '\n' | while IFS= read -r entry; do
+        hall=$(echo "${entry%%=*}" | sed 's/^ *//; s/ *$//')
+        url=$(echo "${entry#*=}" | sed 's/^ *//; s/ *$//')
+        if curl -s -m 3 -o /dev/null "$url/api/library"; then reach="reachable"; else reach="NOT reachable"; fi
+        echo "  $hall = $url ($reach)"
+    done
+}
+
 web_address() {
     local port
     port=$(sed -n 's/^PRESENTER_PORT=//p' "$ENV_FILE" 2>/dev/null | tail -n 1)
@@ -24,6 +55,8 @@ web_address() {
 
 status() {
     local web mpv
+    setup
+    echo
     web=$(systemctl --user is-active presenter-web)
     mpv=$(systemctl --user is-active presenter-mpv)
     echo "Web page:   $web"

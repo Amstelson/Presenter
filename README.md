@@ -162,7 +162,7 @@ PRESENTER_HALLS=Veľká sála=http://velka-sala.local:8888, Malá sála=http://m
 
 (Comments must be on their own line in this file, never after a setting.)
 
-- `PRESENTER_HALLS` lists every hall with its Pi's address, in the order of the tabs. Put the **same line on every Pi**; each Pi finds its own hall in it by `PRESENTER_NAME`.
+- `PRESENTER_HALLS` lists every hall with its Pi's address, in the order of the tabs. Put the **same line on every Pi**. Each Pi finds its own hall in it by `PRESENTER_NAME` (capitals and accents do not matter), or else by its own address in the line.
 - The addresses can be the Pis' names on the network (`<hostname>.local`, set a clear hostname with `sudo raspi-config nonint do_hostname velka-sala` and reboot) or fixed IP addresses (see "Finding the Pi's address").
 - After changing these, run `systemctl --user restart presenter-web` on that Pi.
 - If one hall's Pi is off, its tab says it is not reachable; the other halls work as usual.
@@ -356,6 +356,7 @@ journalctl --user -u presenter-web -n 50              # web app log
   ```
 
 - **Black screen, mpv log says "Unknown profile":** `PRESENTER_FORMAT` in `~/.config/presenter.env` must be exactly `flat` or `scope`.
+- **A tab too many, or a hall without its slides:** run `~/presenter/presenter.sh status` on each Pi. It shows the Pi's hall name and screen format, how many slides it has in `slides/flat` and `slides/scope`, and which halls in `PRESENTER_HALLS` it can reach. A Pi only shows the slides of its own format: Flat slides copied to a Scope Pi are kept but not shown (the page then says so).
 - **The clicker does nothing:** check that the Pi user is in the `input` group with `groups` (if not: `sudo usermod -aG input $USER` and reboot), and look for "Cannot read" in `journalctl --user -u presenter-web -n 20`. Clickers that send other keys than the ones in the table under "Presenting with a clicker" need an entry in `CLICKER_KEYS` at the top of the clicker part of `app.py`.
 - **Black screen after setting `PRESENTER_HDMI_MODE`:** the projector does not accept that signal. Over SSH, remove the line from `~/.config/presenter.env` and reboot. Use `./hdmi_mode.py try` first next time.
 - **Talk to mpv directly** (needs `sudo apt install socat`):

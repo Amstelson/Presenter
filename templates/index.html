@@ -181,6 +181,7 @@
   <p class="note" id="hall-note"></p>
 
   <section id="library-view">
+    <p class="note" id="elsewhere-note"></p>
     <div class="panel" id="settings">
       <label class="field">Seconds per slide
         <input type="number" id="duration" min="1" max="3600" step="1" inputmode="decimal">
@@ -400,6 +401,12 @@
     $("shuffle").checked = lib.shuffle;
     $("folders-note").textContent = folders.length ? "Folders that are switched on play in the slideshow. Tap a folder to see its slides." : "";
     $("no-folders").style.display = folders.length ? "none" : "block";
+    // Slides of the other format (e.g. copied to the wrong Pi) are kept, but never shown here.
+    const elsewhere = Object.entries(lib.formats).filter(([f]) => f !== fmt)
+      .map(([f, list]) => [f, list.reduce((n, x) => n + x.slides.length, 0)]).filter(([, n]) => n);
+    $("elsewhere-note").textContent = elsewhere.map(([f, n]) => `This Pi also has ${n} ` +
+      `${f[0].toUpperCase() + f.slice(1)} slide${n === 1 ? "" : "s"} (in slides/${f}). This hall's screen is ` +
+      `${lib.hall.label}, so they are not shown here. Were they meant for another hall's Pi?`).join(" ");
     $("folder-list").replaceChildren(...folders.map((f) => {
       const row = $("folder-template").content.firstElementChild.cloneNode(true);
       const off = f.slides.filter((s) => !s.on).length;

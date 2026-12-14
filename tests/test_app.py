@@ -651,6 +651,13 @@ def test_halls_setting(env):
     assert app.parse_halls("", "Flat") == [{"name": "Flat", "url": "", "local": True}]
     halls = app.parse_halls("Malá sála=http://mala-sala.local:8888", "Veľká sála")  # not in the line
     assert [(h["name"], h["local"]) for h in halls] == [("Veľká sála", True), ("Malá sála", False)]
+    line = "Veľká sála=http://velka-sala.local:8888, Malá sála=http://192.168.1.52:8888"
+    # the name without accents and capitals is still this Pi's hall
+    assert [h["local"] for h in app.parse_halls(line, "VELKA SALA")] == [True, False]
+    # no name (or a different one): this Pi finds itself by its address and port in the line
+    mine = {"192.168.1.52", "mala-sala", "mala-sala.local"}
+    assert [h["local"] for h in app.parse_halls(line, "Scope", mine, 8888)] == [False, True]
+    assert [h["name"] for h in app.parse_halls(line, "Scope", mine, 8889)] == ["Scope", "Veľká sála", "Malá sála"]
 
 
 @pytest.fixture(scope="module")
