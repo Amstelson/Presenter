@@ -767,3 +767,51 @@ def test_icon_is_served(env):
     _, client, _, _ = env
     assert client.get("/static/icon.svg").status_code == 200
     assert client.get("/static/icon-512.png").status_code == 200
+
+
+def make_pdf(*sizes):
+    pages = [Image.new("RGB", size, (30, 30, 200)) for size in sizes]
+    buf = io.BytesIO()
+    pages[0].save(buf, "PDF", save_all=True, append_images=pages[1:], resolution=72)
+    return buf.getvalue()
+
+
+def post_pdf(client, data, name, url="/api/pdf"):
+    return client.post(url, headers=POST, content_type="multipart/form-data",
+                       data={"file": (io.BytesIO(data), name), "present": "1"})
+
+
+@pytest.mark.skipif(not shutil.which("pdftoppm"), reason="needs poppler-utils")
+def test_present_a_pdf(env):
+    app, client, slides, player = env
+    player.stop()  # player down: the slides are made all the same
+    res = post_pdf(client, make_pdf((1440, 810)), "While down.pdf")
+    assert res.get_json() == {"ok": True, "folder": "While down", "pages": 1, "presenting": False}
+    client.delete("/api/folders/flat/While down?with_slides=1", headers=POST)
+    player.start()
+    res = post_pdf(client, make_pdf((1440, 810), (1440, 810), (595, 842)), "Cineclub_Tanec v tele.pdf")
+    assert res.status_code == 200, res.get_json()
+    assert res.get_json() == {"ok": True, "folder": "Cineclub Tanec v tele", "pages": 3, "presenting": True}
+    folder = slides / "flat" / "Cineclub Tanec v tele"
+    assert sorted(p.name for p in folder.iterdir()) == ["Page 01.jpg", "Page 02.jpg", "Page 03.jpg"]
+    w, h = Image.open(folder / "Page 01.jpg").size  # 16:9 fitted into 1998x1080
+    assert abs(w - 1920) <= 1 and abs(h - 1080) <= 1
+    w, h = Image.open(folder / "Page 03.jpg").size  # an A4 page stands upright, full height
+    assert abs(h - 1080) <= 1 and w < 800
+    state = wait_for(client, presenting=True, paused=True, current=at("Cineclub Tanec v tele", "Page 01.jpg"))
+    assert state["count"] == 3
+    lib = client.get("/api/library", headers=AUTH).get_json()
+    assert {"name": "Cineclub Tanec v tele", "on": False}.items() <= next(
+        f for f in lib["formats"]["flat"] if f["name"] == "Cineclub Tanec v tele").items()  # not in the slideshow
+    assert not any(n.startswith(".") for n in os.listdir(slides / "flat"))  # no work folder left
+
+    res = post_pdf(client, make_pdf((1440, 810)), "Cineclub_Tanec v tele.pdf")
+    assert res.get_json()["folder"] == "Cineclub Tanec v tele (2)"  # the same name again
+    assert post_pdf(client, b"not a pdf at all", "broken.pdf").status_code == 400
+    assert post_pdf(client, make_image(), "photo.jpg").status_code == 400
+    assert not any(n.startswith(".") for n in os.listdir(slides / "flat"))
+
+    post(client, "/api/resume")
+    for name in ("Cineclub Tanec v tele", "Cineclub Tanec v tele (2)"):
+        client.delete(f"/api/folders/flat/{name}?with_slides=1", headers=POST)
+    wait_for(client, presenting=False)

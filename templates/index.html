@@ -139,7 +139,8 @@
   body.selecting .controls, body.stills .controls, body.stills .hall-row { display: none; }
   .hall-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; }
   .hall-row .segmented { flex: 1 1 280px; margin-bottom: 0; }
-  #stills-btn { margin-left: auto; white-space: nowrap; }
+  .hall-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-left: auto; }
+  .hall-actions button { white-space: nowrap; }
   .plan { margin: 12px 0; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
   .plan h3 { margin: 0 0 6px; font-size: 16px; }
   .plan ul { margin: 6px 0 0; padding-left: 20px; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
@@ -190,7 +191,11 @@
       <button data-hall="{{ loop.index0 }}">{{ hall.name }} <span class="tag" hidden></span></button>
       {% endfor %}
     </div>
-    <button id="stills-btn" title="Sort a folder of stills by size into the halls">Upload stills to the halls</button>
+    <div class="hall-actions" id="hall-actions">
+      <button id="pdf-btn" title="Turn a PDF into slides in this hall and present it with Next, Previous or the clicker">Present a PDF</button>
+      <button id="stills-btn" title="Sort a folder of stills by size into the halls">Upload stills to the halls</button>
+    </div>
+    <input type="file" id="pdf-input" accept=".pdf,application/pdf" hidden>
   </div>
   <p class="note" id="hall-note"></p>
 
@@ -431,7 +436,7 @@
     const folders = lib.formats[fmt];
     const open = folders.find((f) => f.name === folder);
     $("library-view").hidden = !!open;
-    $("stills-btn").hidden = !!open;
+    $("hall-actions").hidden = !!open;
     $("folder-view").hidden = !open;
     if (!open && selecting) { selecting = false; selected.clear(); document.body.classList.remove("selecting"); }
     open ? renderFolder(open) : renderLibrary(folders);
@@ -675,6 +680,29 @@
     const to = await pickFolder(`Move ${selected.size} slide${selected.size === 1 ? "" : "s"} to:`);
     if (to) changeSelected("move", { to }, (what) => `Moved ${what} to ${to}`);
   };
+  // --- Present a PDF: the hall's Pi turns each page into a slide, in a new folder, and presents it ---
+  $("pdf-btn").onclick = () => $("pdf-input").click();
+  $("pdf-input").onchange = async () => {
+    const file = $("pdf-input").files[0];
+    $("pdf-input").value = "";
+    if (!file) return;
+    const btn = $("pdf-btn"), h = hall;
+    btn.disabled = true;
+    btn.textContent = "Preparing the PDF...";
+    const form = new FormData();
+    form.append("file", file, file.name);
+    form.append("present", "1");
+    try {
+      const r = await apiAt(HALLS[h].base, "POST", "/api/pdf", form);
+      toast(r.presenting ? `Presenting "${r.folder}": ${r.pages} pages. Use the clicker or Next.`
+                         : `"${r.folder}" is ready (${r.pages} pages). Press Present this folder when the player runs.`);
+      if (h === hall) go(r.folder);
+    } catch (e) { toast(e.message, true); }
+    btn.disabled = false;
+    btn.textContent = "Present a PDF";
+    await Promise.all([refreshLibrary(), refreshStatus()]);
+  };
+
   // --- Upload stills: sort a delivery of stills by pixel size into the halls ---
   // Like Sort-Stills.ps1: the real pixel size decides (1998x1080 Flat, 2048x858 Scope),
   // identical copies go up once, and a size in the name that differs is flagged.

@@ -14,7 +14,7 @@ fi
 
 echo "==> Installing packages"
 sudo apt-get update
-sudo apt-get install -y mpv python3-flask python3-pil python3-waitress wlr-randr
+sudo apt-get install -y mpv python3-flask python3-pil python3-waitress wlr-randr poppler-utils
 
 echo "==> Installing services"
 mkdir -p "$HOME/slides/flat" "$HOME/slides/scope" "$UNIT_DIR" "$HOME/.config/autostart"

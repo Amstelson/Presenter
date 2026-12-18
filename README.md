@@ -60,7 +60,7 @@ If you prefer doing it by hand, these are the same steps:
 ```sh
 # 1. Packages. Raspberry Pi OS blocks system-wide pip installs, so use apt:
 sudo apt update
-sudo apt install mpv python3-flask python3-pil python3-waitress wlr-randr
+sudo apt install mpv python3-flask python3-pil python3-waitress wlr-randr poppler-utils
 
 # 2. Folders, services and the desktop autostart entry
 #    (the unit files expect the code in ~/presenter)
@@ -151,6 +151,12 @@ Presenter can also run a talk or event as a simple slide deck:
 2. On the web page, open the folder and tap **Present this folder**. To start in the middle, tap a slide and choose **Present this folder from this slide**.
 3. The screen shows the first slide and waits. The clicker's forward and back buttons, or **Next** and **Previous** on the page, move one slide at a time. At the last slide it stays there, it does not start over. A banner on the page shows "slide 3 of 12".
 4. **End presentation** goes back to the normal slideshow, exactly as it was. Shuffle, the folder switches and the seconds per slide are not changed by presenting.
+
+**Presenting a PDF.** Most talks arrive as a PDF (from Canva, PowerPoint or Keynote). In the hall's tab, tap **Present a PDF** and pick the file. The hall's Pi turns every page into a slide (`Page 01.jpg`, `Page 02.jpg`, ...) sized for its screen, puts them into a new folder named after the PDF, switched off in the slideshow, and starts presenting it on page 1. A 12-page deck takes a few seconds. From there it is an ordinary presentation: clicker, **Next** and **Previous**, **End presentation**. The folder stays, so the talk can be presented again later with **Present this folder**, and deleted with **Delete folder** when it is over.
+
+- Pages keep their shape and are fitted to the picture, so a 16:9 deck gets narrow black bars on a Flat screen and an upright A4 page is shown full height.
+- Animations, videos and sounds inside the PDF are not played, each page is a still picture (as in the PDF itself).
+- This needs `poppler-utils` on the Pi, which `install.sh` installs. On a Pi installed before, run `sudo apt install poppler-utils` once.
 
 **The clicker.** A wireless presenter such as a Logitech R400 or R500 is a small keyboard to the Pi. Just plug its USB dongle into the Pi. Presenter reads these keys from any keyboard or clicker plugged into the Pi, whichever window is in front:
 

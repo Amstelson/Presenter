@@ -19,6 +19,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import tempfile
 import threading
 import time
 import unicodedata
@@ -43,7 +44,7 @@ USERNAME = os.environ.get("PRESENTER_USER", "cinema")
 PASSWORD = os.environ.get("PRESENTER_PASSWORD", "")  # empty: no login, for a closed staff network
 PORT = int(os.environ.get("PRESENTER_PORT", "8888"))
 DEFAULT_DURATION = float(os.environ.get("PRESENTER_DURATION", "10"))  # seconds per slide
-MAX_UPLOAD_MB = 50
+MAX_UPLOAD_MB = 200  # one request; a PDF presentation can be big
 MIN_FREE_MB = 500  # refuse uploads when the SD card gets this full
 EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 THUMB_DIR = os.path.expanduser("~/.cache/presenter/thumbs")
@@ -495,7 +496,7 @@ def other_hall(i, rest):
     data = request.get_data() if request.method != "GET" else None
     try:
         with other_pis.open(Request(url, data=data, headers=headers, method=request.method),
-                            timeout=5 if request.method == "GET" else 120) as answer:
+                            timeout=5 if request.method == "GET" else 600) as answer:
             return Response(answer.read(), answer.status, {k: v for k, v in answer.headers.items() if k in PASSED_ON})
     except HTTPError as answer:  # the other Pi answered, with an error: pass it back as it is
         return Response(answer.read(), answer.code, {k: v for k, v in answer.headers.items() if k in PASSED_ON})
@@ -599,10 +600,15 @@ def present(folder):
     that is switched off in the slideshow. {"start": name} starts at that slide.
     Leaves the slideshow settings alone: Resume slideshow goes back to it."""
     folder_path(FORMAT, folder)
+    if not present_folder(folder, str(body().get("start", ""))):
+        return jsonify(error="This folder has no switched-on slides to present."), 409
+    return jsonify(ok=True)
+
+
+def present_folder(folder, start=""):
     names = [n for n in slides(FORMAT, folder) if f"{FORMAT}/{folder}/{n}" not in state["slides_off"]]
     if not names:
-        return jsonify(error="This folder has no switched-on slides to present."), 409
-    start = str(body().get("start", ""))
+        return False
     i = names.index(start) if start in names else 0
     paths = [os.path.join(PLAY_DIR, folder, n) for n in names]
     # The start slide goes on screen first and is moved to its place, so slide 1 never flashes up.
@@ -611,7 +617,87 @@ def present(folder):
     mpv(["set_property", "pause", True], ["set_property", "loop-file", "no"],
         ["set_property", "loop-playlist", "no"], ["set_property", "keep-open", "yes"], first,
         *(["loadfile", p, "append"] for p in paths[:i] + paths[i + 1:]), ["playlist-move", 0, i + 1])
-    return jsonify(ok=True)
+    return True
+
+
+# --- PDF presentations: each page becomes a slide in a new folder ---
+
+def pdf_pages(pdf):
+    """Each page's size in points, turned as it is shown: [(width, height), ...]."""
+    info = subprocess.run(["pdfinfo", "-f", "1", "-l", "9999", pdf], capture_output=True, text=True, timeout=60)
+    if info.returncode:
+        raise ValueError(info.stderr.strip().splitlines()[-1] if info.stderr.strip() else "not a PDF")
+    sizes, turns = {}, {}
+    for line in info.stdout.splitlines():
+        if m := re.match(r"Page\s+(\d+) size:\s+([\d.]+) x ([\d.]+)", line):
+            sizes[int(m[1])] = (float(m[2]), float(m[3]))
+        elif m := re.match(r"Page\s+(\d+) rot:\s+(\d+)", line):
+            turns[int(m[1])] = int(m[2]) % 180 == 90
+    return [(h, w) if turns.get(n) else (w, h) for n, (w, h) in sorted(sizes.items())]
+
+
+def render_pdf(pdf, out_dir):
+    """Renders every page as a JPG that fits this screen's picture (no cropping).
+    Returns the number of pages."""
+    box_w, box_h = SIZES[FRAMING]
+    pages = pdf_pages(pdf)
+    if not pages:
+        raise ValueError("the PDF has no pages")
+    digits = max(2, len(str(len(pages))))
+    for n, (w, h) in enumerate(pages, 1):
+        dpi = 72 * min(box_w / w, box_h / h)
+        stem = os.path.join(out_dir, f"Page {n:0{digits}d}")
+        done = subprocess.run(["pdftoppm", "-f", str(n), "-l", str(n), "-singlefile", "-r", f"{dpi:.3f}",
+                               "-jpeg", "-jpegopt", "quality=92", pdf, stem],
+                              capture_output=True, text=True, timeout=300)
+        if done.returncode or not os.path.exists(stem + ".jpg"):
+            raise ValueError(f"page {n} could not be drawn")
+    return len(pages)
+
+
+def pdf_folder_name(filename):
+    base = os.path.splitext(filename.replace("\\", "/").rsplit("/", 1)[-1])[0]
+    name = " ".join(re.sub(r"[_\x00-\x1f]", " ", base).split()).lstrip(".")[:52].strip() or "Presentation"
+    taken = {f.lower() for f in folders(FORMAT)}
+    candidate, n = name, 2
+    while candidate.lower() in taken:
+        candidate, n = f"{name} ({n})", n + 1
+    return candidate
+
+
+@app.post("/api/pdf")
+def present_pdf():
+    """One PDF: its pages become slides in a new folder of this screen's format, switched
+    off in the slideshow. With form field present=1 the presentation starts on page 1."""
+    file = request.files.get("file")
+    if not file or not file.filename.lower().endswith(".pdf"):
+        return jsonify(error="Please choose a PDF file."), 400
+    if not shutil.which("pdftoppm") or not shutil.which("pdfinfo"):
+        return jsonify(error="This Pi cannot open PDFs yet: run sudo apt install poppler-utils on it."), 501
+    if shutil.disk_usage(SLIDES_DIR).free < MIN_FREE_MB * 1024 * 1024:
+        return jsonify(error="The Pi is running out of disk space, delete some images first"), 507
+    # Drawn into a hidden folder without the lock (it takes a while), then put in place at once.
+    work = tempfile.mkdtemp(prefix=".pdf-", dir=PLAY_DIR)
+    try:
+        pdf = os.path.join(work, ".upload.pdf")
+        file.save(pdf)
+        try:
+            pages = render_pdf(pdf, work)
+        except (ValueError, subprocess.TimeoutExpired) as e:
+            return jsonify(error=f"{file.filename}: this PDF could not be opened ({e})."), 400
+        os.remove(pdf)
+        with lock:
+            name = pdf_folder_name(file.filename)
+            os.rename(work, os.path.join(PLAY_DIR, name))
+            switch(f"{FORMAT}/{name}", "folders_off", False)
+            changed(FORMAT)
+            presenting = False
+            if request.form.get("present") == "1":
+                with suppress(MpvError):  # the slides are kept either way
+                    presenting = present_folder(name)
+        return jsonify(ok=True, folder=name, pages=pages, presenting=presenting)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)  # gone already when it worked
 
 
 @app.post("/api/resume")
