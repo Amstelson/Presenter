@@ -134,7 +134,10 @@
     padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
     background: rgba(16, 18, 23, .98); border-top: 1px solid var(--line); }
   body.selecting .selectbar { display: block; }
-  body.selecting .controls, body.stills .controls, body.stills #halls { display: none; }
+  body.selecting .controls, body.stills .controls, body.stills .hall-row { display: none; }
+  .hall-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; }
+  .hall-row .segmented { flex: 1 1 280px; margin-bottom: 0; }
+  #stills-btn { margin-left: auto; white-space: nowrap; }
   .plan { margin: 12px 0; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
   .plan h3 { margin: 0 0 6px; font-size: 16px; }
   .plan ul { margin: 6px 0 0; padding-left: 20px; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
@@ -179,16 +182,18 @@
 </header>
 
 <main>
-  <div class="segmented" id="halls"{% if halls|length < 2 %} hidden{% endif %}>
-    {% for hall in halls %}
-    <button data-hall="{{ loop.index0 }}">{{ hall.name }} <span class="tag" hidden></span></button>
-    {% endfor %}
+  <div class="hall-row">
+    <div class="segmented" id="halls"{% if halls|length < 2 %} hidden{% endif %}>
+      {% for hall in halls %}
+      <button data-hall="{{ loop.index0 }}">{{ hall.name }} <span class="tag" hidden></span></button>
+      {% endfor %}
+    </div>
+    <button id="stills-btn" title="Sort a folder of stills by size into the halls">Upload stills to the halls</button>
   </div>
   <p class="note" id="hall-note"></p>
 
   <section id="library-view">
     <p class="note" id="elsewhere-note"></p>
-    <div class="tools"><button id="stills-btn" title="Sort a folder of stills by size into the halls">Upload stills to the halls</button></div>
     <div class="panel" id="settings">
       <label class="field">Seconds per slide
         <input type="number" id="duration" min="1" max="3600" step="1" inputmode="decimal">
@@ -424,6 +429,7 @@
     const folders = lib.formats[fmt];
     const open = folders.find((f) => f.name === folder);
     $("library-view").hidden = !!open;
+    $("stills-btn").hidden = !!open;
     $("folder-view").hidden = !open;
     if (!open && selecting) { selecting = false; selected.clear(); document.body.classList.remove("selecting"); }
     open ? renderFolder(open) : renderLibrary(folders);
