@@ -126,7 +126,22 @@ On Xfce, the first double-click may warn about an "untrusted application launche
 - **Seconds per slide** and **Shuffle** are on the start page and apply to the whole slideshow straight away. Shuffle mixes the order again whenever the slideshow changes.
 - The screen keeps showing the current slide while you change things around it, so switching and moving do not make it flicker. If you switch off the slide on screen, the next one follows.
 - Everything is remembered across restarts and power cuts, in `~/.config/presenter/` on the Pi (`state.json` for the switches and settings, `playlist.m3u8` and `player.conf` for mpv).
+- **Upload stills to the halls** (button on the start page) takes a whole delivery of stills at once, see below.
 - **Copying files in without the web page** (over the network or from a USB stick) works too: put them into a folder, and they join the slideshow within 30 seconds. Images put directly into `~/slides/flat` or `~/slides/scope`, outside any folder, are moved into the folder "General".
+
+## Upload stills to the halls
+
+Distributors send stills in many sizes. The **Upload stills to the halls** page (button on the start page) sorts a whole delivery for you, the same way the old `Sort-Stills` script did on Windows:
+
+1. Pick the delivery: **Pick a folder** (subfolders included) or **Pick files**.
+2. Every still goes to the hall whose screen it fits, by its real pixel size, not its file name: 1998x1080 to the Flat hall (Veľká sála), 2048x858 to the Scope hall (Malá sála). A hall takes the size of its `PRESENTER_FORMAT`.
+3. The page shows the plan before anything is uploaded:
+   - one box per hall with the stills it gets,
+   - **Please check**: a file name that says another size than the image really has (it is sorted by the image), or a TIFF or BMP still, which the slideshow cannot show (convert it to JPG first),
+   - **Left out**: other sizes (posters, 16:9, the vertical TV stills), files that are not images, hidden files, and exact duplicates.
+4. Give the new folder a name (it starts as the picked folder's name) and press **Upload**. Each hall gets a new folder of that name, switched on, with its stills. If a hall already has a folder of that name, nothing is added there and the page asks for another name.
+
+Nothing on the Pi is changed until you press Upload, and stills that fit no hall are never sent.
 
 ## Presenting with a clicker
 
@@ -182,7 +197,8 @@ Each Pi is set up for the screen it drives (`PRESENTER_FORMAT=flat` or `scope`, 
 
 - Thumbnails on the web page take the shape of the hall's format, so they show how each slide will sit on the screen.
 - A slide with the wrong shape is fitted without cropping or stretching. For example, a 16:9 image in a Scope folder gets black bars at its sides.
-- To move a Pi to the other kind of screen, change `PRESENTER_FORMAT` in `~/.config/presenter.env` and run `systemctl --user restart presenter-web presenter-mpv`.
+- To move a Pi to the other kind of screen, change `PRESENTER_FORMAT` in `~/.config/presenter.env`, move its folders across (for example `mv ~/slides/flat/* ~/slides/scope/`) and run `systemctl --user restart presenter-web presenter-mpv`.
+- **The hall's format and the picture's framing can differ.** `PRESENTER_FORMAT` says which slides the hall plays (and which stills it takes on the upload page). `PRESENTER_FRAMING` (optional, `flat` or `scope`) says how the picture is framed on the HDMI output, and defaults to the format. For example, a Scope hall whose projector is already set up to show the Flat framing well keeps that look with `PRESENTER_FORMAT=scope` and `PRESENTER_FRAMING=flat`.
 - The Pi only frames its own picture. The projector's lens and masking stay set for that theatre as usual.
 
 The framing for each format lives in `mpv/formats.conf` (one mpv profile per format). To add a format, add a profile there and an entry in `FORMATS` at the top of `app.py`. The folder of the same name is created automatically.
@@ -260,6 +276,7 @@ Edit `~/.config/presenter.env`, then restart both services with `systemctl --use
 | `PRESENTER_PASSWORD` | empty | web password; empty means no login |
 | `PRESENTER_USER` | `cinema` | web login name, used only when a password is set |
 | `PRESENTER_FORMAT` | `flat` | this Pi's screen: `flat` or `scope` (anything else stops the slideshow) |
+| `PRESENTER_FRAMING` | same as the format | how the picture is framed on the output, `flat` or `scope`, if it should differ from the format (see "Flat and Scope screens") |
 | `PRESENTER_NAME` | Flat or Scope | this Pi's hall, its tab on the web page |
 | `PRESENTER_HALLS` | not set | every hall's name and Pi address, for one page with a tab per hall (see "Several halls on one page") |
 | `PRESENTER_SLIDES` | `~/slides` (`/home/pi/slides` for user pi) | folder holding `flat/` and `scope/` |

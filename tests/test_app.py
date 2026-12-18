@@ -492,6 +492,14 @@ def test_upload_to_other_format_is_only_stored(env):
     assert all("Dune.jpg" not in p for p in playing(app))
 
 
+def test_upload_keeps_only_the_file_name_of_a_picked_folder(env):
+    _, client, slides, _ = env
+    res = upload(client, "scope", "Vianoce 2026", make_image(size=(2048, 858)), "Digger/Digger_2048x858.jpg")
+    assert res.get_json()["saved"] == ["Digger_2048x858.jpg"]
+    res = upload(client, "scope", "Vianoce 2026", make_image(size=(2048, 858)), "C:\\Stills\\Wicked.jpg")
+    assert res.get_json()["saved"] == ["Wicked.jpg"]
+
+
 def test_upload_checks(env):
     app, client, slides, _ = env
     assert upload(client, "flat", "Kids", b"#!/bin/sh", "evil.sh").status_code == 400
@@ -696,7 +704,8 @@ def test_other_hall_through_this_pi(env, peer, monkeypatch):
     halls, root = peer
     monkeypatch.setattr(app, "HALLS", halls)
     lib = client.get("/halls/1/api/library", headers=AUTH).get_json()
-    assert lib["hall"] == {"name": "Malá sála", "format": "scope", "label": "Scope", "ratio": 2048 / 858}
+    assert lib["hall"] == {"name": "Malá sála", "format": "scope", "label": "Scope", "ratio": 2048 / 858,
+                           "size": [2048, 858]}
     assert [f["name"] for f in lib["formats"]["scope"]] == ["Program"]
     # changes reach the other Pi, including names that need care in addresses
     assert post(client, "/halls/1/api/folders/scope", {"name": "Veľká noc"}).status_code == 200
@@ -732,6 +741,17 @@ def test_other_hall_not_reachable(env, monkeypatch):
                                        {"name": "Malá sála", "url": f"http://127.0.0.1:{closed}", "local": False}])
     res = client.get("/halls/1/api/status", headers=AUTH)
     assert res.status_code == 502 and "The Pi of Malá sála is not reachable" in res.get_json()["error"]
+
+
+def test_framing_can_differ_from_format(env, monkeypatch):
+    app = env[0]
+    monkeypatch.setattr(app, "FRAMING", "flat")
+    monkeypatch.setattr(app, "FORMAT", "scope")
+    app.save_state()
+    with open(app.PLAYER_CONF) as f:
+        assert f.read().splitlines()[1] == "profile=flat"  # read by mpv after the format's profile
+    monkeypatch.undo()
+    app.save_state()
 
 
 def test_invalid_format_is_refused(env, monkeypatch):

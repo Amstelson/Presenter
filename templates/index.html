@@ -134,7 +134,13 @@
     padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
     background: rgba(16, 18, 23, .98); border-top: 1px solid var(--line); }
   body.selecting .selectbar { display: block; }
-  body.selecting .controls { display: none; }
+  body.selecting .controls, body.stills .controls, body.stills #halls { display: none; }
+  .plan { margin: 12px 0; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+  .plan h3 { margin: 0 0 6px; font-size: 16px; }
+  .plan ul { margin: 6px 0 0; padding-left: 20px; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+  .plan.check { border-color: var(--accent); }
+  .field input[type=text] { flex: 1; min-width: 0; font: inherit; color: var(--text); background: var(--raised);
+    border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-height: 44px; }
   body.selecting { padding-bottom: calc(140px + env(safe-area-inset-bottom)); }
   .selectbar .row { display: flex; align-items: center; gap: 8px; max-width: 720px; margin: 0 auto; }
   .selectbar .row + .row { margin-top: 8px; }
@@ -182,6 +188,7 @@
 
   <section id="library-view">
     <p class="note" id="elsewhere-note"></p>
+    <div class="tools"><button id="stills-btn" title="Sort a folder of stills by size into the halls">Upload stills to the halls</button></div>
     <div class="panel" id="settings">
       <label class="field">Seconds per slide
         <input type="number" id="duration" min="1" max="3600" step="1" inputmode="decimal">
@@ -195,6 +202,23 @@
     <p class="note" id="folders-note"></p>
     <div id="folder-list"></div>
     <p class="empty" id="no-folders">No folders yet. Create one with + New folder.</p>
+  </section>
+
+  <section id="stills-view" hidden>
+    <div class="section-head">
+      <button id="stills-back">&#8249; Back</button>
+      <h2>Upload stills</h2>
+    </div>
+    <p class="note" id="stills-intro"></p>
+    <label class="field">New folder <input type="text" id="stills-folder" maxlength="60"></label>
+    <div class="tools">
+      <button class="primary" id="stills-pick-folder">Choose a folder of stills</button>
+      <button id="stills-pick-files">Choose files</button>
+    </div>
+    <input type="file" id="stills-dir-input" webkitdirectory multiple hidden>
+    <input type="file" id="stills-files-input" multiple hidden>
+    <div id="stills-plan"></div>
+    <div class="tools"><button class="primary" id="stills-go" hidden>Upload</button></div>
   </section>
 
   <section id="folder-view" hidden>
@@ -298,9 +322,10 @@
   let polling = false;  // a status check is on its way (an unreachable Pi can take a few seconds)
   let selecting = false, selected = new Set();  // picking several slides at once
 
-  async function api(method, url, body) {
+  const api = (method, url, body) => apiAt(HALLS[hall].base, method, url, body);
+  async function apiAt(base, method, url, body) {  // base: which hall's Pi
     const json = body !== undefined && !(body instanceof FormData);
-    const res = await fetch(HALLS[hall].base + url, {
+    const res = await fetch(base + url, {
       method, body: json ? JSON.stringify(body) : body,
       headers: { "X-Requested-With": "presenter", ...(json ? { "Content-Type": "application/json" } : {}) },
     });
@@ -356,6 +381,14 @@
   // Where we are lives in the address (#hall or #hall/Folder), so Back and reload work.
   function go(name) { location.hash = name == null ? `${hall}` : `${hall}/${enc(name)}`; }
   function readHash() {
+    const stills = location.hash === "#stills";
+    document.body.classList.toggle("stills", stills);
+    $("stills-view").hidden = !stills;
+    if (stills) {
+      $("library-view").hidden = $("folder-view").hidden = true;
+      $("hall-note").textContent = "";
+      return openStills();
+    }
     const [h, ...rest] = location.hash.slice(1).split("/");
     const wanted = /^\d+$/.test(h) && HALLS[Number(h)] ? Number(h) : 0;
     if (wanted !== hall) {  // another hall: start from scratch
@@ -380,6 +413,7 @@
   const thumbUrl = (f, name, s) => `${HALLS[hall].base}/thumb/${f}/${enc(name)}/${enc(s.name)}?v=${s.mtime}`;
 
   function render() {
+    if (location.hash === "#stills") return;
     document.querySelectorAll("#halls button").forEach((b) => b.classList.toggle("active", Number(b.dataset.hall) === hall));
     $("hall-note").textContent = lib ? "" : !libError ? "Loading..." : HALLS.length > 1 ?
       "Check that this hall's Pi is switched on and connected to the network. The other halls work as usual." : libError;
@@ -633,6 +667,126 @@
     const to = await pickFolder(`Move ${selected.size} slide${selected.size === 1 ? "" : "s"} to:`);
     if (to) changeSelected("move", { to }, (what) => `Moved ${what} to ${to}`);
   };
+  // --- Upload stills: sort a delivery of stills by pixel size into the halls ---
+  // Like Sort-Stills.ps1: the real pixel size decides (1998x1080 Flat, 2048x858 Scope),
+  // identical copies go up once, and a size in the name that differs is flagged.
+  let stillHalls = [], stillPlan = null;
+  const SHOWABLE = /\.(jpe?g|png|webp|gif)$/i, IMAGE = /\.(jpe?g|png|webp|gif|tiff?|bmp)$/i;
+  const NAME_SIZE = /(\d{3,4})\s*[xX]\s*(\d{3,4})/;
+
+  async function openStills() {
+    stillPlan = null;
+    $("stills-plan").replaceChildren();
+    $("stills-go").hidden = true;
+    $("stills-folder").value = $("stills-folder").value || `Stills ${new Date().toISOString().slice(0, 10)}`;
+    $("stills-intro").textContent = "Checking the halls...";
+    stillHalls = await Promise.all(HALLS.map(async (h) => {
+      try { return { ...h, ...(await apiAt(h.base, "GET", "/api/library")).hall }; }
+      catch (e) { return { ...h, error: e.message }; }
+    }));
+    $("stills-intro").textContent = "Pick a delivery of stills (a folder, subfolders included, or files). Each still goes " +
+      "to the hall whose screen it fits, by its real pixel size: " + stillHalls.filter((h) => h.size)
+      .map((h) => `${h.size[0]}x${h.size[1]} to ${h.name}`).join(", ") + ". Everything else is left out. " +
+      "The stills land in a new folder in each hall, switched on.";
+  }
+
+  function pixelSize(file) {  // the browser applies the EXIF rotation, as the script does
+    return new Promise((resolve) => {
+      const url = URL.createObjectURL(file), img = new Image();
+      img.onload = () => { resolve(`${img.naturalWidth}x${img.naturalHeight}`); URL.revokeObjectURL(url); };
+      img.onerror = () => { resolve(""); URL.revokeObjectURL(url); };
+      img.src = url;
+    });
+  }
+
+  async function sameContent(a, b) {
+    if (a.size !== b.size) return false;
+    const [x, y] = await Promise.all([a.arrayBuffer(), b.arrayBuffer()]).then((bs) => bs.map((v) => new Uint8Array(v)));
+    return x.every((v, i) => v === y[i]);
+  }
+
+  async function planStills(files) {
+    const pathOf = (f) => f.webkitRelativePath || f.name;
+    files = [...files].filter((f) => !/(^|\/)\./.test(pathOf(f)) && !/^(thumbs\.db|desktop\.ini)$/i.test(f.name));
+    if (files[0] && files[0].webkitRelativePath) $("stills-folder").value = files[0].webkitRelativePath.split("/")[0];
+    const plan = { halls: stillHalls.map((h) => ({ ...h, files: [] })), skipped: [], check: [] };
+    $("stills-plan").textContent = `Checking ${files.length} files...`;
+    for (const file of files) {
+      const where = pathOf(file);
+      if (!IMAGE.test(file.name)) { plan.skipped.push(`${where}: not an image`); continue; }
+      const pixels = await pixelSize(file);
+      const named = file.name.match(NAME_SIZE), nameSize = named && `${named[1]}x${named[2]}`;
+      const targets = plan.halls.filter((h) => h.size && pixels === `${h.size[0]}x${h.size[1]}`);
+      if (!pixels) { plan.check.push(`${where}: cannot be read as an image` + (IMAGE.test(file.name) && !SHOWABLE.test(file.name) ? " here, convert it to JPG" : "")); continue; }
+      if (!targets.length) { plan.skipped.push(`${where}: not needed (${pixels})`); continue; }
+      if (!SHOWABLE.test(file.name)) { plan.check.push(`${where}: ${pixels}, but the slideshow cannot show this file type, convert it to JPG`); continue; }
+      if (nameSize && nameSize !== pixels) plan.check.push(`${where}: name says ${nameSize} but image is ${pixels} (sorted by the image)`);
+      for (const h of targets) {
+        let duplicate = null;
+        for (const other of h.files) if (await sameContent(other, file)) { duplicate = other; break; }
+        if (duplicate) { if (h === targets[0]) plan.skipped.push(`${where}: duplicate of ${pathOf(duplicate)}`); }
+        else h.files.push(file);
+      }
+    }
+    stillPlan = plan;
+    showPlan();
+  }
+
+  function planBox(title, lines, extra = "") {
+    const box = document.createElement("div"), h = document.createElement("h3"), ul = document.createElement("ul");
+    box.className = "plan " + extra;
+    h.textContent = title;
+    ul.replaceChildren(...lines.map((t) => Object.assign(document.createElement("li"), { textContent: t })));
+    box.replaceChildren(h, ul);
+    return box;
+  }
+
+  function showPlan() {
+    const p = stillPlan, boxes = p.halls.map((h) => h.error
+      ? planBox(`${h.name}: not reachable`, [h.error], "check")
+      : planBox(`${h.name} (${h.label}, ${h.size[0]}x${h.size[1]}): ${h.files.length} still${h.files.length === 1 ? "" : "s"}`,
+          h.files.map((f) => f.webkitRelativePath || f.name)));
+    if (p.check.length) boxes.push(planBox(`Please check (${p.check.length})`, p.check, "check"));
+    if (p.skipped.length) boxes.push(planBox(`Left out (${p.skipped.length})`, p.skipped));
+    $("stills-plan").replaceChildren(...boxes);
+    $("stills-go").hidden = !p.halls.some((h) => h.files.length);
+  }
+
+  async function uploadStills() {
+    const name = $("stills-folder").value.trim();
+    if (!name) return toast("Give the new folder a name", true);
+    $("stills-go").disabled = true;
+    let done = 0, failed = 0;
+    for (const h of stillPlan.halls.filter((x) => x.files.length)) {
+      try {
+        await apiAt(h.base, "POST", `/api/folders/${h.format}`, { name });
+      } catch (e) {
+        toast(`${h.name}: ${e.message} Choose another folder name.`, true);
+        failed += h.files.length;
+        continue;
+      }
+      for (const file of h.files) {
+        toast(`${h.name}: uploading ${file.name}`);
+        const form = new FormData();
+        form.append("files", file, file.name);  // just the name, not the path inside the chosen folder
+        try { await apiAt(h.base, "POST", `/api/upload/${h.format}/${enc(name.split(/\s+/).join(" "))}`, form); done++; }
+        catch (e) { failed++; toast(`${h.name}, ${file.name}: ${e.message}`, true); }
+      }
+    }
+    $("stills-go").disabled = false;
+    toast(`Uploaded ${done} still${done === 1 ? "" : "s"} into "${name}"` + (failed ? `, ${failed} failed` : ""), !!failed);
+    if (done) { $("stills-go").hidden = true; stillPlan = null; }
+  }
+
+  $("stills-btn").onclick = () => { location.hash = "stills"; };
+  $("stills-back").onclick = () => { location.hash = `${hall}`; refreshLibrary(); };
+  $("stills-pick-folder").onclick = () => $("stills-dir-input").click();
+  $("stills-pick-files").onclick = () => $("stills-files-input").click();
+  for (const id of ["stills-dir-input", "stills-files-input"]) {
+    $(id).onchange = (e) => { planStills(e.target.files); e.target.value = ""; };
+  }
+  $("stills-go").onclick = uploadStills;
+
   $("upload-btn").onclick = () => $("file-input").click();
   $("file-input").onchange = (e) => { upload(e.target.files); e.target.value = ""; };
 
@@ -659,6 +813,7 @@
   setInterval(() => { if (!document.hidden) refreshLibrary(); }, 10000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { refreshStatus(); refreshLibrary(); } });
   hall = -1;  // so that readHash loads the hall in the address
+  if (location.hash === "#stills") { hall = 0; refreshLibrary().then(refreshStatus); }
   readHash();
 </script>
 </body>

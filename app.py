@@ -51,10 +51,16 @@ THUMB_SIZE = 400
 # One slides subfolder per screen format: name -> (label, picture width / height).
 # The mpv framing for each format is in mpv/formats.conf.
 FORMATS = {"flat": ("Flat", 1998 / 1080), "scope": ("Scope", 2048 / 858)}
+SIZES = {"flat": (1998, 1080), "scope": (2048, 858)}  # the stills the Upload stills page sorts in
 # The format of this Pi's screen. Only its slides are shown, the other format is just stored.
 FORMAT = os.environ.get("PRESENTER_FORMAT", "flat")
 if FORMAT not in FORMATS:
     raise SystemExit(f"PRESENTER_FORMAT must be one of: {', '.join(FORMATS)}")
+# How the picture is framed on screen (an mpv profile), normally the same as the format.
+# A hall can keep another framing its projector is set up for: PRESENTER_FRAMING=flat.
+FRAMING = os.environ.get("PRESENTER_FRAMING", "").strip() or FORMAT
+if FRAMING not in FORMATS:
+    raise SystemExit(f"PRESENTER_FRAMING must be one of: {', '.join(FORMATS)}")
 PLAY_DIR = os.path.join(SLIDES_DIR, FORMAT)
 # The halls on the web page, one Pi each. PRESENTER_NAME is this Pi's hall. PRESENTER_HALLS
 # lists every hall with its Pi's address, the same line on every Pi, for example:
@@ -195,7 +201,8 @@ def load_state():
 
 def save_state():
     write_file(STATE_FILE, json.dumps(state, indent=1, ensure_ascii=False))
-    write_file(PLAYER_CONF, f"image-display-duration={state['duration']:g}\n")
+    framing = f"profile={FRAMING}\n" if FRAMING != FORMAT else ""  # after the format's profile, so it wins
+    write_file(PLAYER_CONF, f"image-display-duration={state['duration']:g}\n{framing}")
 
 
 def switch(key, kind, on):
@@ -415,7 +422,8 @@ def where(path):
 
 
 def save_upload(file, folder_dir):
-    base, ext = os.path.splitext(file.filename)
+    # Some browsers send the path inside a picked folder ("Digger/a.jpg"); keep only the name.
+    base, ext = os.path.splitext(file.filename.replace("\\", "/").rsplit("/", 1)[-1])
     name = unique_name(folder_dir, (secure_filename(base) or "image") + ext.lower())
     tmp = os.path.join(folder_dir, f".{name}.part")  # hidden until complete
     try:
@@ -498,7 +506,7 @@ def other_hall(i, rest):
 @app.get("/api/library")
 def library():
     return jsonify(hall={"name": HALL_NAME, "format": FORMAT, "label": FORMATS[FORMAT][0],
-                         "ratio": FORMATS[FORMAT][1]},
+                         "ratio": FORMATS[FORMAT][1], "size": SIZES[FORMAT]},
                    duration=state["duration"], shuffle=state["shuffle"], formats={
         fmt: [{"name": folder, "on": f"{fmt}/{folder}" not in state["folders_off"],
                "slides": [{"name": n, "mtime": t, "on": f"{fmt}/{folder}/{n}" not in state["slides_off"]}
