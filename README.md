@@ -400,6 +400,7 @@ sudo systemctl unmask sleep.target suspend.target hibernate.target hybrid-sleep.
 |---|---|
 | `app.py` | Flask web app, talks to mpv over `/tmp/mpv.sock` |
 | `templates/index.html` | the control page (HTML, CSS and JS, no external files) |
+| `static/icon.svg`, `static/icon-512.png` | the app icon (browser tab, phone home screen, page header) |
 | `systemd/presenter-mpv.service` | runs mpv fullscreen with the IPC socket, restarts it |
 | `mpv/formats.conf` | the Flat and Scope framing, one mpv profile each |
 | `hdmi_mode.py` | list, try and keep an HDMI output mode |

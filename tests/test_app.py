@@ -761,3 +761,9 @@ def test_invalid_format_is_refused(env, monkeypatch):
         importlib.reload(app)
     monkeypatch.setenv("PRESENTER_FORMAT", "flat")
     importlib.reload(app)
+
+
+def test_icon_is_served(env):
+    _, client, _, _ = env
+    assert client.get("/static/icon.svg").status_code == 200
+    assert client.get("/static/icon-512.png").status_code == 200

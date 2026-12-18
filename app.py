@@ -450,7 +450,7 @@ def mutating(view):
 
 @app.before_request
 def require_login():
-    if PASSWORD:
+    if PASSWORD and request.endpoint != "static":  # the icon needs no login (phones fetch it for the home screen)
         auth = request.authorization
         given = f"{auth.username}:{auth.password}" if auth else ""
         if not hmac.compare_digest(given.encode(), f"{USERNAME}:{PASSWORD}".encode()):
